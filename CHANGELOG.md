@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.1.0 — 2026-12-04
+
+### 修复
+
+- 补回 `SystemParametersInfo(SPI_SETNONCLIENTMETRICS)` / `SPI_SETICONTITLELOGFONT` 调用。2.0 只写注册表并广播 `WM_SETTINGCHANGE`，系统 SPI 缓存里的窗口字体没有更新，导致已经运行的程序、新登录会话仍显示旧字体。
+- 实时推送时使用注册表里的完整 `LOGFONT`（含原始字号），而不是系统缓存里的值：SPI 缓存值按当前 DPI 换算过，直接回写会把界面字号缩小（144 DPI 下 18px 变成 12px）。
+- 推送后重新写入六项原始字节，避免系统按自身规则改写窗口度量。
+- 图标字体改用 `SPI_SETICONTITLELOGFONT`，兼容不同版本的 `ICONMETRICS` 结构。
+
 ## v2.0.0 — 2026-11-14
 
 ### 核心重写

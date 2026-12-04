@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using Microsoft.Win32;
@@ -66,6 +67,7 @@ namespace FontSwap
 
                     VerifyApplied(before, targets, face);
 
+                    PushLiveMetrics();
                     Broadcast();
                     OperationLog.Write("应用字体：" + face + "；项目：" + string.Join(",", targets)
                         + "；备份" + (backupExisted ? "沿用首次快照" : "已创建"));
@@ -145,6 +147,7 @@ namespace FontSwap
                     }
 
                     VerifyRestored(backup, targets);
+                    PushLiveMetrics();
                     BackupStore.Delete();
                     Broadcast();
                     OperationLog.Write("回退字体至原始状态；项目：" + string.Join(",", targets));
@@ -459,6 +462,86 @@ namespace FontSwap
                 }
                 throw;
             }
+        }
+
+        /// <summary>
+        /// 把注册表里的六项字体同步到系统的实时度量缓存。
+        /// 只写注册表并广播 WM_SETTINGCHANGE 时，新建和正在运行的程序通过
+        /// SPI_GETNONCLIENTMETRICS 读到的仍是旧字体，必须调用 SET 才会生效。
+        /// </summary>
+        private static void PushLiveMetrics()
+        {
+            try
+            {
+                MetricSnapshot snapshot = MetricReader.Capture();
+
+                NONCLIENTMETRICS metrics = new NONCLIENTMETRICS();
+                metrics.cbSize = (uint)Marshal.SizeOf(typeof(NONCLIENTMETRICS));
+                if (NativeMethods.SystemParametersInfo(
+                    NativeMethods.SPI_GETNONCLIENTMETRICS, metrics.cbSize, ref metrics, 0))
+                {
+                    // 用注册表里的完整 LOGFONT 覆盖：只换字体名会保留 SPI 缓存的旧字号，
+                    // 系统按物理像素存储后，界面字号会随 DPI 缩小。
+                    AssignFull(snapshot, "CaptionFont", ref metrics.lfCaptionFont);
+                    AssignFull(snapshot, "SmCaptionFont", ref metrics.lfSmCaptionFont);
+                    AssignFull(snapshot, "MenuFont", ref metrics.lfMenuFont);
+                    AssignFull(snapshot, "StatusFont", ref metrics.lfStatusFont);
+                    AssignFull(snapshot, "MessageFont", ref metrics.lfMessageFont);
+
+                    bool applied = NativeMethods.SystemParametersInfo(
+                        NativeMethods.SPI_SETNONCLIENTMETRICS, metrics.cbSize, ref metrics,
+                        NativeMethods.SPIF_UPDATEINIFILE | NativeMethods.SPIF_SENDCHANGE);
+                    OperationLog.Write("SPI_SETNONCLIENTMETRICS: " + applied);
+                }
+                else
+                {
+                    OperationLog.Write("SPI_GETNONCLIENTMETRICS 失败，实时窗口字体未更新。");
+                }
+
+                byte[] iconData = LiveBytes(snapshot, "IconFont");
+                if (iconData != null)
+                {
+                    LOGFONT icon = LogFontCodec.ToStruct(iconData);
+                    bool iconApplied = NativeMethods.SystemParametersInfo(
+                        NativeMethods.SPI_SETICONTITLELOGFONT, (uint)LogFontCodec.Size, ref icon,
+                        NativeMethods.SPIF_UPDATEINIFILE | NativeMethods.SPIF_SENDCHANGE);
+                    OperationLog.Write("SPI_SETICONTITLELOGFONT: " + iconApplied);
+                }
+
+                // SPI 的 SET 调用会按系统规则回写注册表（可能改写字号），
+                // 这里把本次应有的六项字节重新写回，保证注册表与备份确定。
+                foreach (string name in MetricCatalog.All)
+                {
+                    MetricValue value = snapshot[name];
+                    if (value != null && value.Exists)
+                    {
+                        WriteOriginal(name, value);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                OperationLog.Write("更新实时字体失败（注册表已写入）：" + ex.Message);
+            }
+        }
+
+        private static void AssignFull(MetricSnapshot snapshot, string name, ref LOGFONT target)
+        {
+            byte[] data = LiveBytes(snapshot, name);
+            if (data != null)
+            {
+                target = LogFontCodec.ToStruct(data);
+            }
+        }
+
+        private static byte[] LiveBytes(MetricSnapshot snapshot, string name)
+        {
+            MetricValue value = snapshot[name];
+            if (value == null || !value.Exists || value.Data == null || value.Data.Length != LogFontCodec.Size)
+            {
+                return null;
+            }
+            return value.Data;
         }
 
         private static void Broadcast()

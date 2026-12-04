@@ -47,10 +47,29 @@ namespace FontSwap
         public int iPaddedBorderWidth;
     }
 
+    /// <summary>桌面图标度量（含图标文字字体）。Win8+ 含按钮尺寸字段。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ICONMETRICS
+    {
+        public uint cbSize;
+        public int iHorSpacing;
+        public int iVertSpacing;
+        public int iWindowCaptionButtonWidth;
+        public int iWindowCaptionButtonHeight;
+        public LOGFONT lfFont;
+    }
+
     internal static class NativeMethods
     {
         public const uint SPI_GETNONCLIENTMETRICS = 0x0029;
+        public const uint SPI_SETNONCLIENTMETRICS = 0x002A;
         public const uint SPI_GETICONTITLELOGFONT = 0x001F;
+        public const uint SPI_SETICONTITLELOGFONT = 0x0022;
+        public const uint SPI_GETICONMETRICS = 0x002D;
+        public const uint SPI_SETICONMETRICS = 0x002E;
+
+        public const uint SPIF_UPDATEINIFILE = 0x0001;
+        public const uint SPIF_SENDCHANGE = 0x0002;
 
         public const uint WM_SETTINGCHANGE = 0x001A;
         public const uint SMTO_ABORTIFHUNG = 0x0002;
@@ -60,6 +79,9 @@ namespace FontSwap
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref LOGFONT pvParam, uint fWinIni);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref ICONMETRICS pvParam, uint fWinIni);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SendMessageTimeout(
@@ -198,6 +220,26 @@ namespace FontSwap
                 byte[] data = new byte[Size];
                 Marshal.Copy(ptr, data, 0, Size);
                 return data;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+
+        /// <summary>把 92 字节的 LOGFONT 数据还原成结构体。</summary>
+        public static LOGFONT ToStruct(byte[] data)
+        {
+            if (data == null || data.Length != Size)
+            {
+                throw new ArgumentException("LOGFONT 数据长度不是 92 字节。", "data");
+            }
+
+            IntPtr ptr = Marshal.AllocHGlobal(Size);
+            try
+            {
+                Marshal.Copy(data, 0, ptr, Size);
+                return (LOGFONT)Marshal.PtrToStructure(ptr, typeof(LOGFONT));
             }
             finally
             {
