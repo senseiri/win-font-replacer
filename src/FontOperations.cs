@@ -72,6 +72,9 @@ namespace FontSwap
                     OperationLog.Write("应用字体：" + face + "；项目：" + string.Join(",", targets)
                         + "；备份" + (backupExisted ? "沿用首次快照" : "已创建"));
 
+                    // 已开启登录自动恢复时，顺手把脚本刷新成当前模板。
+                    AutoStart.RefreshScript();
+
                     ApplyResult result = new ApplyResult();
                     result.FontFamily = face;
                     result.IconIncluded = includeIconFont;

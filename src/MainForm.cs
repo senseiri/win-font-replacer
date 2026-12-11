@@ -14,13 +14,14 @@ namespace FontSwap
         Apply,
         Restore,
         Restart,
-        Toggle
+        Toggle,
+        AutoStart
     }
 
     internal sealed class MainForm : Form
     {
         private const int DesignWidth = 600;
-        private const int DesignHeight = 584;
+        private const int DesignHeight = 644;
 
         private static readonly Rectangle TitleBarRect = new Rectangle(0, 0, DesignWidth, 48);
         private static readonly Rectangle CloseButtonRect = new Rectangle(548, 10, 28, 28);
@@ -32,9 +33,11 @@ namespace FontSwap
         private static readonly Rectangle PreviewBoxRect = new Rectangle(32, 392, 536, 56);
         private static readonly Rectangle ToggleTrackRect = new Rectangle(32, 474, 36, 20);
         private static readonly Rectangle ToggleHitRect = new Rectangle(18, 464, 340, 48);
-        private static readonly Rectangle ApplyButtonRect = new Rectangle(18, 512, 250, 36);
-        private static readonly Rectangle RestoreButtonRect = new Rectangle(280, 512, 132, 36);
-        private static readonly Rectangle RestartButtonRect = new Rectangle(424, 512, 158, 36);
+        private static readonly Rectangle AutoStartTrackRect = new Rectangle(32, 524, 36, 20);
+        private static readonly Rectangle AutoStartHitRect = new Rectangle(18, 512, 564, 48);
+        private static readonly Rectangle ApplyButtonRect = new Rectangle(18, 572, 250, 36);
+        private static readonly Rectangle RestoreButtonRect = new Rectangle(280, 572, 132, 36);
+        private static readonly Rectangle RestartButtonRect = new Rectangle(424, 572, 158, 36);
 
         private float _scale = 1f;
 
@@ -44,9 +47,11 @@ namespace FontSwap
         private List<string> _filtered = new List<string>();
         private string _selectedFont = string.Empty;
         private bool _suppressSelect;
+        private bool _fontRebuilding;
         private int _listHot = -1;
 
         private bool _replaceIcon;
+        private bool _autoRestore;
         private bool _hasBackup;
         private string _backupFont = string.Empty;
         private string _currentFont = string.Empty;
@@ -96,29 +101,114 @@ namespace FontSwap
             }
 
             _replaceIcon = SettingsStore.IncludeIconFont;
+            _autoRestore = AutoStart.IsEnabled;
+            if (_autoRestore)
+            {
+                // 老部署升级过来时，这里会把启动项换成高优先级形式。
+                AutoStart.RefreshScript();
+            }
             _selectedFont = SettingsStore.LastFont;
 
-            InitializeFonts();
             CreateControls();
+            RefreshUiFonts();
             TryImportLegacyBackup();
             RefreshState();
         }
 
-        private void InitializeFonts()
+        /// <summary>
+        /// 按指定字体族重建全部界面字体：先把新对象全部造好，再替换并释放旧的，
+        /// 避免绘制过程中拿到已经释放的字体。
+        /// </summary>
+        private void InitializeFonts(string family)
         {
-            Font fallback = SystemFonts.MessageBoxFont;
-            _fontTitle = FontCatalog.CreateFont(Theme.UiFont, 12f, FontStyle.Bold, fallback);
-            _fontSubtitle = FontCatalog.CreateFont(Theme.UiFont, 8f, FontStyle.Regular, fallback);
-            _fontSection = FontCatalog.CreateFont(Theme.UiFont, 10f, FontStyle.Bold, fallback);
-            _fontLabel = FontCatalog.CreateFont(Theme.UiFont, 8f, FontStyle.Regular, fallback);
-            _fontBody = FontCatalog.CreateFont(Theme.UiFont, 9f, FontStyle.Regular, fallback);
-            _fontValue = FontCatalog.CreateFont(Theme.UiFont, 13.5f, FontStyle.Bold, fallback);
-            _fontSmall = FontCatalog.CreateFont(Theme.UiFont, 8f, FontStyle.Regular, fallback);
-            _fontTiny = FontCatalog.CreateFont(Theme.UiFont, 7.5f, FontStyle.Regular, fallback);
-            _fontButton = FontCatalog.CreateFont(Theme.UiFont, 9.5f, FontStyle.Regular, fallback);
-            _fontListFont = FontCatalog.CreateFont(Theme.UiFont, 9.5f, FontStyle.Regular, fallback);
-            _fontBadge = FontCatalog.CreateFont(Theme.UiFont, 7.5f, FontStyle.Regular, fallback);
-            _fontIcon = FontCatalog.CreateFont(Theme.UiFont, 9.5f, FontStyle.Bold, fallback);
+            if (string.IsNullOrEmpty(family))
+            {
+                family = Theme.UiFont;
+            }
+
+            Font fallback = _fontBody != null ? _fontBody : SystemFonts.MessageBoxFont;
+            Font title = FontCatalog.CreateFont(family, 12f, FontStyle.Bold, fallback);
+            Font subtitle = FontCatalog.CreateFont(family, 8f, FontStyle.Regular, fallback);
+            Font section = FontCatalog.CreateFont(family, 10f, FontStyle.Bold, fallback);
+            Font label = FontCatalog.CreateFont(family, 8f, FontStyle.Regular, fallback);
+            Font body = FontCatalog.CreateFont(family, 9f, FontStyle.Regular, fallback);
+            Font value = FontCatalog.CreateFont(family, 13.5f, FontStyle.Bold, fallback);
+            Font small = FontCatalog.CreateFont(family, 8f, FontStyle.Regular, fallback);
+            Font tiny = FontCatalog.CreateFont(family, 7.5f, FontStyle.Regular, fallback);
+            Font button = FontCatalog.CreateFont(family, 9.5f, FontStyle.Regular, fallback);
+            Font listFont = FontCatalog.CreateFont(family, 9.5f, FontStyle.Regular, fallback);
+            Font badge = FontCatalog.CreateFont(family, 7.5f, FontStyle.Regular, fallback);
+            Font icon = FontCatalog.CreateFont(family, 9.5f, FontStyle.Bold, fallback);
+            Font search = FontCatalog.CreateFont(family, 10f, FontStyle.Regular, body);
+
+            DisposeFont(ref _fontTitle);
+            DisposeFont(ref _fontSubtitle);
+            DisposeFont(ref _fontSection);
+            DisposeFont(ref _fontLabel);
+            DisposeFont(ref _fontBody);
+            DisposeFont(ref _fontValue);
+            DisposeFont(ref _fontSmall);
+            DisposeFont(ref _fontTiny);
+            DisposeFont(ref _fontButton);
+            DisposeFont(ref _fontListFont);
+            DisposeFont(ref _fontBadge);
+            DisposeFont(ref _fontIcon);
+
+            _fontTitle = title;
+            _fontSubtitle = subtitle;
+            _fontSection = section;
+            _fontLabel = label;
+            _fontBody = body;
+            _fontValue = value;
+            _fontSmall = small;
+            _fontTiny = tiny;
+            _fontButton = button;
+            _fontListFont = listFont;
+            _fontBadge = badge;
+            _fontIcon = icon;
+
+            if (_search != null)
+            {
+                // 注意：新旧字体等价时 Control.Font 的 setter 会直接忽略赋值，
+                // 此时搜索框仍然引用旧对象，绝不能释放它，否则建句柄时会崩。
+                Font previous = _search.Font;
+                _search.Font = search;
+                if (previous != null
+                    && !ReferenceEquals(previous, search)
+                    && !ReferenceEquals(previous, _search.Font)
+                    && !ReferenceEquals(previous, Control.DefaultFont))
+                {
+                    previous.Dispose();
+                }
+            }
+            else
+            {
+                search.Dispose();
+            }
+
+            // 列表是自绘的（行高由 ApplyLayout 固定），项文字直接用 _fontListFont 绘制；
+            // 不给 ListBox 设 Font，避免它持有界面字体对象、又被下次重建释放掉。
+        }
+
+        /// <summary>让界面字体跟随列表里选中的字体，应用前就能看到整体观感。</summary>
+        private void RefreshUiFonts()
+        {
+            // 设置列表字体时 ListBox 会重置选中项并回调 SelectedIndexChanged，
+            // 不加这个保护会反复重入、把消息泵卡死。
+            if (_fontRebuilding)
+            {
+                return;
+            }
+            _fontRebuilding = true;
+            try
+            {
+                InitializeFonts(string.IsNullOrEmpty(_selectedFont) ? Theme.UiFont : _selectedFont);
+                Invalidate();
+            }
+            finally
+            {
+                _fontRebuilding = false;
+            }
         }
 
         private void CreateControls()
@@ -141,7 +231,6 @@ namespace FontSwap
             _fontList.ForeColor = Theme.TextPrimary;
             _fontList.DrawMode = DrawMode.OwnerDrawFixed;
             _fontList.IntegralHeight = false;
-            _fontList.Font = _fontListFont;
             _fontList.DrawItem += FontListItemDraw;
             _fontList.SelectedIndexChanged += delegate
             {
@@ -153,7 +242,7 @@ namespace FontSwap
                 if (!string.IsNullOrEmpty(name))
                 {
                     _selectedFont = name;
-                    Invalidate();
+                    RefreshUiFonts();
                 }
             };
             _fontList.MouseMove += FontListMouseMove;
@@ -198,7 +287,7 @@ namespace FontSwap
                 ShowToast(_legacyNotice, false);
                 _legacyNotice = string.Empty;
             }
-            Invalidate();
+            RefreshUiFonts();
         }
 
         /// <summary>升级用户：旧版 1.x 的数据目录里如果有一份基线，接管它作为回退备份。</summary>
@@ -491,6 +580,28 @@ namespace FontSwap
             Color labelColor = _hot == HotSpot.Toggle ? Theme.Accent : Theme.TextPrimary;
             Draw(g, "同时替换桌面图标文字", _fontBody, labelColor, P(78, 470));
             Draw(g, "只改字体名，不影响图标大小与间距", _fontTiny, Theme.TextMuted, P(78, 489));
+
+            PaintSwitch(g, AutoStartTrackRect, _autoRestore);
+            Color autoColor = _hot == HotSpot.AutoStart ? Theme.Accent : Theme.TextPrimary;
+            Draw(g, "登录时自动恢复字体", _fontBody, autoColor, P(78, 520));
+            Draw(g, "重启系统重建字体设置后，由高优先级后台任务重新应用", _fontTiny, Theme.TextMuted, P(78, 539));
+        }
+
+        /// <summary>画一个 iOS 风格的开关：开启时轨道着色、圆点靠右。</summary>
+        private void PaintSwitch(Graphics g, Rectangle designRect, bool on)
+        {
+            Rectangle track = S(designRect);
+            Color trackColor = on ? Theme.Accent : Color.FromArgb(203, 213, 225);
+            Theme.FillRounded(g, track, track.Height / 2, trackColor);
+
+            int knobSize = track.Height - S(4);
+            Rectangle knob = on
+                ? new Rectangle(track.Right - knobSize - S(2), track.Top + S(2), knobSize, knobSize)
+                : new Rectangle(track.Left + S(2), track.Top + S(2), knobSize, knobSize);
+            using (SolidBrush brush = new SolidBrush(Color.White))
+            {
+                g.FillEllipse(brush, knob);
+            }
         }
 
         private void PaintButtons(Graphics g)
@@ -532,7 +643,7 @@ namespace FontSwap
         private void PaintFooter(Graphics g)
         {
             DrawCentered(g, "应用后部分窗口未刷新时可重启资源管理器；随时可一键回退。",
-                _fontTiny, Theme.TextMuted, R(18, 554, 564, 14));
+                _fontTiny, Theme.TextMuted, R(18, 614, 564, 14));
         }
 
         private void PaintToast(Graphics g)
@@ -542,7 +653,7 @@ namespace FontSwap
                 return;
             }
 
-            Rectangle toast = R(32, 548, 536, 30);
+            Rectangle toast = R(32, 608, 536, 30);
             Color back = _toastError ? Theme.ToastErrorBack : Theme.ToastBack;
             Theme.FillRounded(g, toast, S(9), Color.FromArgb(240, back));
             DrawCentered(g, _toastText, _fontSmall, Color.White, toast);
@@ -747,6 +858,7 @@ namespace FontSwap
                 ApplyResult result = FontOperations.Apply(face, _replaceIcon);
                 SettingsStore.LastFont = face;
                 SettingsStore.IncludeIconFont = _replaceIcon;
+                AutoStart.RefreshScript();
                 RefreshState();
                 Invalidate();
                 ShowToast("已应用「" + result.FontFamily + "」，字号保持不变。", false);
@@ -811,6 +923,34 @@ namespace FontSwap
         {
             _replaceIcon = !_replaceIcon;
             SettingsStore.IncludeIconFont = _replaceIcon;
+            Invalidate();
+        }
+
+        /// <summary>勾选/取消登录自动恢复：写注册表启动项，立即生效，无需重启程序。</summary>
+        private void ToggleAutoRestore()
+        {
+            try
+            {
+                if (_autoRestore)
+                {
+                    AutoStart.Disable();
+                    _autoRestore = false;
+                    ShowToast("已关闭登录自动恢复，重启后将保持系统默认字体。", false);
+                }
+                else
+                {
+                    AutoStart.Enable();
+                    _autoRestore = true;
+                    ShowToast("已开启登录自动恢复，重启后自动重新应用当前字体。", false);
+                }
+                OperationLog.Write("登录自动恢复：" + (_autoRestore ? "开启" : "关闭"));
+            }
+            catch (Exception ex)
+            {
+                _autoRestore = AutoStart.IsEnabled;
+                ShowToast("设置失败：" + ex.Message, true);
+            }
+
             Invalidate();
         }
 
@@ -881,6 +1021,9 @@ namespace FontSwap
                     case HotSpot.Toggle:
                         ToggleIconFont();
                         break;
+                    case HotSpot.AutoStart:
+                        ToggleAutoRestore();
+                        break;
                 }
             }
 
@@ -919,6 +1062,10 @@ namespace FontSwap
             if (S(ToggleHitRect).Contains(point))
             {
                 return HotSpot.Toggle;
+            }
+            if (S(AutoStartHitRect).Contains(point))
+            {
+                return HotSpot.AutoStart;
             }
             return HotSpot.None;
         }
